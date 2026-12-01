@@ -40,17 +40,20 @@ and policy changes.
 
 ## One-time setup (Windows)
 
-1. Install the Supabase CLI and make sure supabase --version works in PowerShell.
-2. Sign in to the CLI with supabase login using the account that has access to the StudyDrop project.
-3. Open PowerShell in the cloned StudyDrop repository.
-4. Run .\scripts\save-db-password.ps1 and enter the Supabase database password (not the Supabase dashboard password).
-5. The password is stored as a Windows DPAPI-protected credential for the current Windows user under %APPDATA%\StudyDropBackup. Do not copy it to GitHub or another computer.
+1. Install the project-local Supabase CLI from the repository root with npm install supabase --save-dev, then verify it with npx supabase --version.
+2. Sign in with npx supabase login using the account that has access to the StudyDrop project.
+3. Initialize the local Supabase CLI configuration once with npx supabase init (this creates supabase/config.toml; it does not apply SQL to the hosted database).
+4. Link this local repository to the exact StudyDrop project with npx supabase link --project-ref jouthywtnbfnyrabveus. If prompted, enter the database password locally. Confirm the project reference shown by the CLI.
+5. Run .\scripts\save-db-password.ps1 and enter the Supabase database password (not the Supabase dashboard password).
+6. The password is stored as a Windows DPAPI-protected credential for the current Windows user under %APPDATA%\StudyDropBackup. Do not copy it to GitHub or another computer.
 
 ## Run a backup
 
-From the repository root in PowerShell:
+From the repository root in PowerShell, after completing the one-time initialization and link steps:
 
     .\scripts\backup.ps1
+
+The runner invokes the project-local CLI through npx. Database dumps target the explicit project reference; Storage download uses the locally linked project. Do not run the backup until the linked reference is confirmed as jouthywtnbfnyrabveus.
 
 To choose another project reference or backup location:
 
