@@ -160,3 +160,12 @@ The first backup milestone adds a read-only Windows backup runner:
 Setup and usage instructions are in docs/PHASE6-BACKUP.md. Run scripts/save-db-password.ps1 once, then run scripts/backup.ps1 from PowerShell. The script does not restore, update, or delete production data.
 
 Supabase Free does not include automatic database backups. This local backup runner is intended to be scheduled with Windows Task Scheduler after a successful manual test. Auth users/passwords/sessions and project settings are not exported. Never commit backup data or credentials to GitHub. Test recovery on a separate Supabase project before any production restore.
+
+
+## Phase 7 — AI Document Summarizer
+
+The AI Summary action supports PDF (selectable text), DOCX, PPTX and common text files. Users can generate Short, Medium or Detailed summaries, copy them, or download them as text. Summaries are not stored automatically.
+
+Extracted text is sent to Google Gemini through a protected Vercel serverless endpoint. The Gemini API key stays in Vercel Environment Variables. The endpoint verifies the user's Supabase session and applies a database-backed limit of 10 summary requests per user per hour.
+
+Setup instructions, supported formats, privacy details and deployment checks are in docs/AI-SUMMARIZER.md. Run supabase-phase7-ai-summarizer.sql once in the existing Supabase project's SQL Editor before using the feature. Set GEMINI_API_KEY in Vercel Preview and Production environments. Never commit or share the API key.
