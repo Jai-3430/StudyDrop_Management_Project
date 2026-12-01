@@ -25,16 +25,16 @@ begin
     return false;
   end if;
 
-  insert into public.ai_summary_usage (user_id, window_started_at, request_count)
+  insert into public.ai_summary_usage as usage (user_id, window_started_at, request_count)
   values (current_user_id, now(), 1)
   on conflict (user_id) do update
     set request_count = case
-      when public.ai_summary_usage.window_started_at <= now() - interval '1 hour' then 1
-      else public.ai_summary_usage.request_count + 1
+      when usage.window_started_at <= now() - interval '1 hour' then 1
+      else usage.request_count + 1
     end,
     window_started_at = case
-      when public.ai_summary_usage.window_started_at <= now() - interval '1 hour' then now()
-      else public.ai_summary_usage.window_started_at
+      when usage.window_started_at <= now() - interval '1 hour' then now()
+      else usage.window_started_at
     end
   returning request_count into current_count;
 
