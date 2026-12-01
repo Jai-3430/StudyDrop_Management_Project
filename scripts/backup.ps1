@@ -25,8 +25,11 @@ function Invoke-CheckedCommand {
 if ([string]::IsNullOrWhiteSpace($ProjectRef)) {
     throw "ProjectRef is required."
 }
-if (-not (Get-Command supabase -ErrorAction SilentlyContinue)) {
-    throw "Supabase CLI was not found. Install it and make sure 'supabase' works in PowerShell."
+if (-not (Get-Command npx -ErrorAction SilentlyContinue)) {
+    throw "npx was not found. Install Node.js and npm first."
+}
+if (-not (Test-Path -LiteralPath (Join-Path $repoRoot "supabase\config.toml"))) {
+    throw "Supabase project is not initialized. Run 'npx supabase init' and then 'npx supabase link --project-ref $ProjectRef' from the repository root."
 }
 if (-not (Test-Path -LiteralPath $credentialPath)) {
     throw "Database password is not configured. Run scripts\save-db-password.ps1 first."
@@ -50,20 +53,21 @@ try {
     # The schema dump and data dump are separate so restore can be reviewed
     # before any SQL is applied. Supabase-managed auth/storage schemas are
     # intentionally excluded by the Supabase CLI.
-    Invoke-CheckedCommand -Command "supabase" -Arguments @(
-        "db", "dump", "--remote=$ProjectRef", "--schema", "public",
+    # Use --remote=<ref> so the exact project is selected, not a default project.
+    Invoke-CheckedCommand -Command "npx" -Arguments @(
+        "supabase", "db", "dump", "--remote=$ProjectRef", "--schema", "public",
         "--file", $schemaFile, "--password", $dbPassword
     )
-    Invoke-CheckedCommand -Command "supabase" -Arguments @(
-        "db", "dump", "--remote=$ProjectRef", "--schema", "public",
+    Invoke-CheckedCommand -Command "npx" -Arguments @(
+        "supabase", "db", "dump", "--remote=$ProjectRef", "--schema", "public",
         "--data-only", "--file", $dataFile, "--password", $dbPassword
     )
 
-    # Download actual objects from the private documents bucket. Database
-    # dumps contain Storage metadata, not the file bytes themselves.
-    Invoke-CheckedCommand -Command "supabase" -Arguments @(
-        "storage", "cp", "ss:///documents/", $storageDir,
-        "--recursive", "--experimental", "--remote=$ProjectRef"
+    # Storage copy currently targets the linked project. The preflight check
+    # and setup instructions ensure this repository is linked to ProjectRef.
+    Invoke-CheckedCommand -Command "npx" -Arguments @(
+        "supabase", "storage", "cp", "ss:///documents/", $storageDir,
+        "--recursive", "--experimental", "--linked"
     )
 
     # Preserve the SQL setup/migration scripts needed to rebuild the app schema.
