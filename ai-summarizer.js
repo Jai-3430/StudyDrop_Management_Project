@@ -42,7 +42,7 @@ async function extractPdfText(buffer) {
 async function extractDocxText(buffer) {
   const mammoth = await loadScript("https://cdn.jsdelivr.net/npm/mammoth@1.9.0/mammoth.browser.min.js", "mammoth");
   const result = await mammoth.extractRawText({ arrayBuffer: buffer });
-  return result.value || "";
+  return (result.value || "").slice(0, MAX_TEXT_CHARS);
 }
 
 async function extractPptxText(buffer) {
@@ -142,6 +142,7 @@ export function createAiSummarizer(options) {
 
   generateButton.onclick = async function () {
     if (!activeUpload || generateButton.disabled) return;
+    const upload = activeUpload;
     generateButton.disabled = true;
     result.hidden = true;
     actions.hidden = true;
@@ -157,7 +158,7 @@ export function createAiSummarizer(options) {
 
       const { data: signedData, error: signedError } = await supabase.storage
         .from("documents")
-        .createSignedUrl(activeUpload.storage_path, 300);
+        .createSignedUrl(upload.storage_path, 300);
       if (signedError) throw signedError;
 
       const fileResponse = await fetch(signedData.signedUrl);
@@ -165,7 +166,7 @@ export function createAiSummarizer(options) {
       const blob = await fileResponse.blob();
 
       status.textContent = "Extracting document text…";
-      const extractedText = await extractDocumentText(blob, activeUpload.name);
+      const extractedText = await extractDocumentText(blob, upload.name);
       if (!extractedText || extractedText.trim().length < 80) {
         throw new Error("No readable text was found. Scanned/image-only PDFs need OCR and are not supported yet.");
       }
@@ -174,7 +175,7 @@ export function createAiSummarizer(options) {
       const response = await fetch("/api/summarize", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.access_token },
-        body: JSON.stringify({ filename: activeUpload.name, text: extractedText, style: styleSelect.value })
+        body: JSON.stringify({ filename: upload.name, text: extractedText, style: styleSelect.value })
       });
       const payload = await response.json().catch(function () { return {}; });
       if (!response.ok) throw new Error(payload.error || "AI summarization failed.");
@@ -186,7 +187,7 @@ export function createAiSummarizer(options) {
       actions.hidden = false;
       status.textContent = "Summary ready. " + Number(payload.charactersProcessed || extractedText.length).toLocaleString() +
         " characters processed." + (extractedText.length >= MAX_TEXT_CHARS ? " The document reached the 180,000-character processing limit." : "");
-      if (showStatus) showStatus("AI summary generated for " + activeUpload.name + ".");
+      if (showStatus) showStatus("AI summary generated for " + upload.name + ".");
     } catch (error) {
       status.textContent = error.message || "Could not summarize this document.";
       status.classList.add("is-error");
