@@ -108,3 +108,21 @@ built, a separate test project must be used to verify:
 
 Never restore an old dump directly over the live project without a verified
 recovery plan and an explicit owner approval.
+
+
+## Verify backup integrity
+
+After a successful run, execute the verification script with the exact backup
+folder path:
+
+    .\scripts\verify-backup.ps1 -BackupPath "C:\Users\YOUR_USER\Documents\StudyDrop-Backups\StudyDrop-YYYYMMDD-HHMMSS"
+
+The verifier checks that every file recorded in manifest.json exists and that
+its size and SHA-256 hash still match.
+
+## Credential handling note
+
+The database password is encrypted at rest for the current Windows user using
+DPAPI. The CLI receives the password as a command-line argument while a dump is
+running. Use this only on a trusted, account-protected PC; avoid shared machines
+and do not enable verbose process-command logging.
