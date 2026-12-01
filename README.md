@@ -146,3 +146,17 @@ Security operations checklist:
 - Test with a non-admin account: it must not be able to call admin RPCs or read admin tables.
 - Treat signed URLs as temporary bearer links; do not share them publicly.
 - Maintain independent backups. Recycle Bin is recovery from accidental soft deletion, not a backup.
+
+
+## Phase 6 — Backup & Recovery (Milestone 1)
+
+The first backup milestone adds a read-only Windows backup runner:
+- Export the public PostgreSQL schema and data using the Supabase CLI.
+- Download actual files from the private documents Storage bucket.
+- Copy the Supabase SQL setup/migration scripts into each backup.
+- Generate a manifest with file sizes and SHA-256 hashes.
+- Store the database password as a Windows DPAPI-protected credential for the current Windows user.
+
+Setup and usage instructions are in docs/PHASE6-BACKUP.md. Run scripts/save-db-password.ps1 once, then run scripts/backup.ps1 from PowerShell. The script does not restore, update, or delete production data.
+
+Supabase Free does not include automatic database backups. This local backup runner is intended to be scheduled with Windows Task Scheduler after a successful manual test. Auth users/passwords/sessions and project settings are not exported. Never commit backup data or credentials to GitHub. Test recovery on a separate Supabase project before any production restore.
