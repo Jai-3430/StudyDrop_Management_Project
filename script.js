@@ -14,6 +14,49 @@ const categoryLabels={assignment:"Assignment",notes:"Notes",project:"Project",me
 function showStatus(message,error=false){let el=$("#appStatus");if(!el){el=document.createElement("p");el.id="appStatus";el.style.cssText="margin:0 0 14px;padding:10px 13px;border-radius:9px;background:#eef2ff;color:#344b9b;font-size:13px";$(".main-panel").prepend(el)}el.textContent=message;el.style.background=error?"#fff0f1":"#eef2ff";el.style.color=error?"#b42336":"#344b9b"}
 const aiSummarizer = createAiSummarizer({ supabase, showStatus });
 function authFeedback(message,error=false){authMessage.textContent=message;authMessage.classList.toggle("error",error)}
+let recoveryMode=false, recoveryPanel=null;
+function showPasswordResetScreen(){
+  recoveryMode=true;
+  authScreen.hidden=true;
+  const appShell=document.querySelector(".app-shell");
+  if(appShell)appShell.style.display="none";
+  if(!recoveryPanel){
+    recoveryPanel=document.createElement("section");
+    recoveryPanel.id="resetPasswordScreen";
+    recoveryPanel.className="auth-screen";
+    recoveryPanel.innerHTML='<form class="auth-card" id="resetPasswordForm"><p class="eyebrow">SECURE ACCOUNT RECOVERY</p><h1>Set a new password</h1><p class="auth-intro">Choose a new password for your StudyDrop account.</p><label>New password<input id="resetNewPassword" type="password" autocomplete="new-password" minlength="8" required placeholder="At least 8 characters"></label><label>Confirm new password<input id="resetConfirmPassword" type="password" autocomplete="new-password" minlength="8" required placeholder="Enter the password again"></label><button class="primary-action auth-submit" id="resetPasswordSubmit" type="submit">Update password</button><p class="auth-message" id="resetPasswordMessage" role="status"></p></form>';
+    document.body.append(recoveryPanel);
+    const form=recoveryPanel.querySelector("#resetPasswordForm");
+    form.addEventListener("submit",async event=>{
+      event.preventDefault();
+      const password=recoveryPanel.querySelector("#resetNewPassword").value;
+      const confirmPassword=recoveryPanel.querySelector("#resetConfirmPassword").value;
+      const submit=recoveryPanel.querySelector("#resetPasswordSubmit");
+      const message=recoveryPanel.querySelector("#resetPasswordMessage");
+      if(password.length<8){message.textContent="Password must be at least 8 characters.";message.classList.add("error");return}
+      if(password!==confirmPassword){message.textContent="Passwords do not match.";message.classList.add("error");return}
+      submit.disabled=true;submit.textContent="Updating...";
+      message.classList.remove("error");message.textContent="Updating your password securely...";
+      try{
+        const {error}=await supabase.auth.updateUser({password});
+        if(error)throw error;
+        recoveryMode=false;
+        await supabase.auth.signOut();
+        recoveryPanel.hidden=true;
+        if(appShell)appShell.style.display="";
+        authScreen.hidden=false;
+        setAuthMode("login");
+        authFeedback("Password updated successfully. Please sign in with your new password.");
+        history.replaceState({},document.title,location.pathname);
+      }catch(error){
+        message.textContent=error.message||"Could not update password. Request a new reset link and try again.";
+        message.classList.add("error");
+        submit.disabled=false;submit.textContent="Update password";
+      }
+    });
+  }
+  recoveryPanel.hidden=false;
+}
 function setAuthMode(mode){authMode=mode;const signup=mode==="signup";authTitle.textContent=signup?"Create your StudyDrop account":"Welcome to StudyDrop";authSubtitle.textContent=signup?"Create a free account to keep your documents private and synced.":"Sign in to securely access your documents from any device.";authNameWrap.hidden=!signup;authName.required=signup;authPassword.autocomplete=signup?"new-password":"current-password";authSubmit.textContent=signup?"Create account":"Sign in";forgotPassword.hidden=signup;authSwitchText.textContent=signup?"Already have an account?":"New to StudyDrop?";authSwitch.textContent=signup?"Sign in":"Create account";authFeedback("")}
 function formatBytes(bytes){if(!bytes)return "0 MB";const u=["B","KB","MB","GB"],i=Math.min(Math.floor(Math.log(bytes)/Math.log(1024)),3),v=bytes/Math.pow(1024,i);return v.toFixed(v>=10||i===0?0:1)+" "+u[i]}
 function fileIcon(name,type){const e=name.split(".").pop().toUpperCase();if(type.startsWith("image/"))return "IMG";if(type.startsWith("video/"))return "VID";if(type.includes("pdf")||e==="PDF")return "PDF";if(type.includes("word")||["DOC","DOCX"].includes(e))return "DOC";if(type.includes("presentation")||["PPT","PPTX"].includes(e))return "PPT";return e.slice(0,4)||"FILE"}
@@ -25,12 +68,12 @@ async function getLocalFile(id){const db=await getLocalDB();return new Promise((
 async function migrateLocalDocuments(){const old=JSON.parse(localStorage.getItem(LOCAL_META_KEY)||"[]");if(!old.length)return;const marker="studydrop_migrated_"+currentUser.id,done=new Set(JSON.parse(localStorage.getItem(marker)||"[]")),pending=old.filter(item=>!done.has(item.id));if(!pending.length)return;let moved=0;for(const item of pending){try{const file=await getLocalFile(item.id);if(!file)continue;const path=currentUser.id+"/"+item.id+"/"+safeFileName(item.name);const {error:storageError}=await supabase.storage.from(BUCKET).upload(path,file,{contentType:item.type||file.type||"application/octet-stream",upsert:true});if(storageError)throw storageError;const {error:dbError}=await supabase.from("documents").upsert({id:item.id,user_id:currentUser.id,name:item.name,size:item.size,type:item.type||file.type,student:item.student||"Student",subject:item.subject||"General",category:item.category||"notes",due_date:item.due||null,tags:item.tags||[],note:item.note||"",favorite:!!item.favorite,storage_path:path},{onConflict:"id"});if(dbError)throw dbError;done.add(item.id);moved++}catch(error){console.error("Local document migration:",error)}}localStorage.setItem(marker,JSON.stringify([...done]));if(moved)showStatus("Imported "+moved+" existing document(s) from this browser into your private cloud.")}
 async function loadDocuments(){const [docsResult,sharesResult]=await Promise.all([supabase.from("documents").select("*").order("created_at",{ascending:false}),supabase.from("document_shares").select("*")]);if(docsResult.error)throw docsResult.error;if(sharesResult.error){uploads=(docsResult.data||[]).map(row=>({...mapRow(row),isShared:false,sharePermission:null,shareRecords:[]}));render();showStatus("Document sharing setup is pending. Run supabase-phase5-sharing.sql in Supabase SQL Editor.",true);return}const shares=sharesResult.data||[];uploads=(docsResult.data||[]).map(row=>{const doc=mapRow(row),incoming=shares.find(x=>x.document_id===row.id&&x.recipient_id===currentUser.id&&!x.revoked_at);return {...doc,isShared:!!incoming,sharePermission:incoming?.permission||null,shareRecords:shares.filter(x=>x.document_id===row.id&&x.owner_id===currentUser.id)}});render()}
 async function startUserSession(user){if(currentUser?.id===user.id&&authScreen.hidden)return;if(currentUser?.id&&currentUser.id!==user.id){selectedIds.clear();resetAdminPanel()}currentUser=user;accountEmail.textContent=user.email||"Signed in";authScreen.hidden=true;try{await migrateLocalDocuments();await loadDocuments();await initAdminPanel(supabase,user)}catch(error){console.error(error);showStatus("Could not load cloud documents: "+error.message,true)}}
-async function refreshSession(){const {data,error}=await supabase.auth.getSession();if(error)throw error;if(data.session)await startUserSession(data.session.user);else{resetAdminPanel();currentUser=null;uploads=[];selectedIds.clear();render();authScreen.hidden=false}}
+async function refreshSession(){const {data,error}=await supabase.auth.getSession();if(error)throw error;if(recoveryMode)return;if(data.session)await startUserSession(data.session.user);else{resetAdminPanel();currentUser=null;uploads=[];selectedIds.clear();render();authScreen.hidden=false}}
 authSwitch.onclick=()=>setAuthMode(authMode==="login"?"signup":"login");
 authForm.addEventListener("submit",async event=>{event.preventDefault();authSubmit.disabled=true;authFeedback("Please wait...");try{const email=authEmail.value.trim(),password=authPassword.value;if(authMode==="signup"){const {data,error}=await supabase.auth.signUp({email,password,options:{data:{full_name:authName.value.trim()}}});if(error)throw error;if(data.session)await startUserSession(data.session.user);else authFeedback("Account created. Check your email to confirm your account, then sign in.")}else{const {data,error}=await supabase.auth.signInWithPassword({email,password});if(error)throw error;await startUserSession(data.user)}}catch(error){authFeedback(error.message||"Authentication failed.",true)}finally{authSubmit.disabled=false}});
-forgotPassword.onclick=async()=>{const email=authEmail.value.trim();if(!email){authFeedback("Enter your email address first.",true);authEmail.focus();return}try{const {error}=await supabase.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});if(error)throw error;authFeedback("Password reset link sent. Check your inbox.")}catch(error){authFeedback(error.message,true)}};
+forgotPassword.onclick=async()=>{const email=authEmail.value.trim();if(!email){authFeedback("Enter your email address first.",true);authEmail.focus();return}try{const {error}=await supabase.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname+"?reset-password=1"});if(error)throw error;authFeedback("Password reset link sent. Check your inbox.")}catch(error){authFeedback(error.message,true)}};
 logoutBtn.onclick=async()=>{const {error}=await supabase.auth.signOut();if(error)showStatus(error.message,true);else{resetAdminPanel();currentUser=null;uploads=[];selectedIds.clear();render();authScreen.hidden=false;setAuthMode("login")}};
-supabase.auth.onAuthStateChange((event,session)=>{if(event==="SIGNED_IN"&&session?.user&&session.user.id!==currentUser?.id)setTimeout(()=>startUserSession(session.user),0);if(event==="SIGNED_OUT"){resetAdminPanel();currentUser=null;uploads=[];selectedIds.clear();render();authScreen.hidden=false}});
+supabase.auth.onAuthStateChange((event,session)=>{if(event==="PASSWORD_RECOVERY"){showPasswordResetScreen();return}if(event==="SIGNED_IN"&&session?.user&&session.user.id!==currentUser?.id&&!recoveryMode)setTimeout(()=>startUserSession(session.user),0);if(event==="SIGNED_OUT"){resetAdminPanel();currentUser=null;uploads=[];selectedIds.clear();render();if(!recoveryMode)authScreen.hidden=false}});
 function matchesFileType(u){const ext=fileExtension(u);const type=typeFilter?.value||"all";if(type==="all")return true;if(type==="pdf")return ext==="pdf"||u.type.includes("pdf");if(type==="documents")return ["doc","docx","txt","md","rtf"].includes(ext);if(type==="presentations")return ["ppt","pptx","odp"].includes(ext);if(type==="spreadsheets")return ["xls","xlsx","csv","ods"].includes(ext);if(type==="images")return u.type.startsWith("image/")||["png","jpg","jpeg","gif","webp","svg"].includes(ext);return !["pdf","doc","docx","txt","md","rtf","ppt","pptx","odp","xls","xlsx","csv","ods","png","jpg","jpeg","gif","webp","svg"].includes(ext)}
 function matchesUpload(u){const search=searchInput.value.trim().toLowerCase(),text=[u.name,u.student,u.subject,u.category,u.note,...(u.tags||[])].join(" ").toLowerCase(),statusMatch=activeFilter==="trash"?!!u.deleted_at:!u.deleted_at,filter=activeFilter==="shared"?!!u.isShared:activeFilter==="trash"||(activeFilter==="all"&&!u.isShared)||(activeFilter==="favorite"&&!u.isShared&&u.favorite)||(!u.isShared&&u.category===activeFilter);return statusMatch&&filter&&matchesFileType(u)&&(!search||text.includes(search))}
 function sortUploads(list){const mode=sortSelect?.value||"newest",copy=[...list];return copy.sort((a,b)=>{if(mode==="name-asc")return a.name.localeCompare(b.name);if(mode==="name-desc")return b.name.localeCompare(a.name);if(mode==="size-desc")return b.size-a.size;if(mode==="size-asc")return a.size-b.size;const diff=new Date(a.addedAt||0)-new Date(b.addedAt||0);return mode==="oldest"?diff:-diff})}
