@@ -93,6 +93,7 @@ function createDialog() {
       '<header class="ai-summary-header"><div><p class="eyebrow">STUDYDROP AI</p><h2>AI Document Summary</h2><p id="aiSummaryFilename"></p></div>' +
       '<button type="button" class="ai-summary-close" id="aiSummaryClose" aria-label="Close">×</button></header>' +
       '<div class="ai-summary-options"><label for="aiSummaryStyle">Summary length</label><select id="aiSummaryStyle"><option value="short">Short</option><option value="medium" selected>Medium</option><option value="detailed">Detailed</option></select>' +
+      '<label for="aiSummaryLanguage">Summary language</label><select id="aiSummaryLanguage"><option value="en" selected>English</option><option value="hi">Hindi (हिन्दी)</option></select>' +
       '<p class="ai-summary-privacy">When you click Generate Summary, extracted text from this document is sent to Google Gemini AI. The original file stays in your private StudyDrop Storage. Summaries are not saved to your account automatically.</p>' +
       '<button type="button" class="ai-summary-generate" id="aiSummaryGenerate">✨ Generate Summary</button></div>' +
       '<p class="ai-summary-status" id="aiSummaryStatus" role="status"></p>' +
@@ -109,6 +110,7 @@ export function createAiSummarizer(options) {
   const dialog = createDialog();
   const filenameLabel = dialog.querySelector("#aiSummaryFilename");
   const styleSelect = dialog.querySelector("#aiSummaryStyle");
+  const languageSelect = dialog.querySelector("#aiSummaryLanguage");
   const generateButton = dialog.querySelector("#aiSummaryGenerate");
   const status = dialog.querySelector("#aiSummaryStatus");
   const result = dialog.querySelector("#aiSummaryResult");
@@ -175,7 +177,7 @@ export function createAiSummarizer(options) {
       const response = await fetch("/api/summarize", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.access_token },
-        body: JSON.stringify({ filename: upload.name, text: extractedText, style: styleSelect.value })
+        body: JSON.stringify({ filename: upload.name, text: extractedText, style: styleSelect.value, language: languageSelect.value })
       });
       const payload = await response.json().catch(function () { return {}; });
       if (!response.ok) throw new Error(payload.error || "AI summarization failed.");
@@ -202,6 +204,7 @@ export function createAiSummarizer(options) {
       currentSummary = "";
       filenameLabel.textContent = upload.name;
       styleSelect.value = "medium";
+      languageSelect.value = "en";
       status.classList.remove("is-error");
       status.textContent = "Choose a summary length, then generate your summary.";
       result.textContent = "";
