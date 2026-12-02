@@ -85,6 +85,102 @@ async function extractDocumentText(blob, filename) {
   throw new Error("AI Summary currently supports PDF, DOCX, PPTX and text files.");
 }
 
+
+function appendInlineMarkdown(parent, text) {
+  const pattern = /(\*\*([^*]+)\*\*|__([^_]+)__|\*([^*]+)\*|_([^_]+)_|`([^`]+)`)/g;
+  let lastIndex = 0;
+  let match;
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > lastIndex) parent.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+    let node;
+    if (match[2] || match[3]) {
+      node = document.createElement("strong");
+      node.textContent = match[2] || match[3];
+    } else if (match[4] || match[5]) {
+      node = document.createElement("em");
+      node.textContent = match[4] || match[5];
+    } else {
+      node = document.createElement("code");
+      node.textContent = match[6];
+    }
+    parent.appendChild(node);
+    lastIndex = pattern.lastIndex;
+  }
+  if (lastIndex < text.length) parent.appendChild(document.createTextNode(text.slice(lastIndex)));
+}
+
+function renderSummaryMarkdown(container, markdown) {
+  container.replaceChildren();
+  const lines = String(markdown || "").replace(/\r\n?/g, "\n").split("\n");
+  let paragraph = [];
+  let list = null;
+  let listType = null;
+
+  function flushParagraph() {
+    if (!paragraph.length) return;
+    const p = document.createElement("p");
+    appendInlineMarkdown(p, paragraph.join(" "));
+    container.appendChild(p);
+    paragraph = [];
+  }
+  function flushList() {
+    if (!list) return;
+    container.appendChild(list);
+    list = null;
+    listType = null;
+  }
+
+  lines.forEach(function (rawLine) {
+    const line = rawLine.trim();
+    if (!line) {
+      flushParagraph();
+      flushList();
+      return;
+    }
+    const heading = line.match(/^(#{1,4})\s+(.+)$/);
+    if (heading) {
+      flushParagraph(); flushList();
+      const h = document.createElement("h" + Math.min(heading[1].length + 1, 5));
+      appendInlineMarkdown(h, heading[2]);
+      container.appendChild(h);
+      return;
+    }
+    if (/^([-*_])\1\1+$/.test(line)) {
+      flushParagraph(); flushList();
+      const hr = document.createElement("hr");
+      container.appendChild(hr);
+      return;
+    }
+    const bullet = line.match(/^[-*+]\s+(.+)$/);
+    const numbered = line.match(/^\d+[.)]\s+(.+)$/);
+    const quote = line.match(/^>\s?(.+)$/);
+    if (bullet || numbered) {
+      flushParagraph();
+      const type = bullet ? "ul" : "ol";
+      if (!list || listType !== type) {
+        flushList();
+        list = document.createElement(type);
+        listType = type;
+      }
+      const item = document.createElement("li");
+      appendInlineMarkdown(item, (bullet || numbered)[1]);
+      list.appendChild(item);
+      return;
+    }
+    if (quote) {
+      flushParagraph(); flushList();
+      const blockquote = document.createElement("blockquote");
+      appendInlineMarkdown(blockquote, quote[1]);
+      container.appendChild(blockquote);
+      return;
+    }
+    flushList();
+    paragraph.push(line);
+  });
+  flushParagraph();
+  flushList();
+}
+
 function createDialog() {
   const dialog = document.createElement("dialog");
   dialog.className = "ai-summary-dialog";
@@ -97,7 +193,7 @@ function createDialog() {
       '<p class="ai-summary-privacy">When you click Generate Summary, extracted text from this document is sent to Google Gemini AI. The original file stays in your private StudyDrop Storage. Summaries are not saved to your account automatically.</p>' +
       '<button type="button" class="ai-summary-generate" id="aiSummaryGenerate">✨ Generate Summary</button></div>' +
       '<p class="ai-summary-status" id="aiSummaryStatus" role="status"></p>' +
-      '<pre class="ai-summary-result" id="aiSummaryResult" hidden></pre>' +
+      '<div class="ai-summary-result" id="aiSummaryResult" hidden aria-live="polite"></div>' +
       '<div class="ai-summary-result-actions" id="aiSummaryActions" hidden><button type="button" id="aiSummaryCopy">Copy Summary</button><button type="button" id="aiSummaryDownload">Download .txt</button></div>' +
     '</div>';
   document.body.append(dialog);
@@ -184,7 +280,7 @@ export function createAiSummarizer(options) {
       if (!payload.summary) throw new Error("Gemini did not return a summary.");
 
       currentSummary = payload.summary;
-      result.textContent = currentSummary;
+      renderSummaryMarkdown(result, currentSummary);
       result.hidden = false;
       actions.hidden = false;
       status.textContent = "Summary ready. " + Number(payload.charactersProcessed || extractedText.length).toLocaleString() +
