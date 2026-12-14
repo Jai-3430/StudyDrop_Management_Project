@@ -50,7 +50,7 @@ if ([string]::IsNullOrWhiteSpace($dbPassword)) {
     throw "The saved database password is empty. Re-run scripts\save-db-password.ps1."
 }
 
-$previousPgPassword = $env:PGPASSWORD
+$previousSupabaseDbPassword = $env:SUPABASE_DB_PASSWORD
 New-Item -ItemType Directory -Path $storageDir -Force | Out-Null
 New-Item -ItemType Directory -Path $migrationsDir -Force | Out-Null
 
@@ -60,22 +60,23 @@ try {
     $schemaFile = Join-Path $backupDir "public-schema.sql"
     $dataFile = Join-Path $backupDir "public-data.sql"
 
-    # PGPASSWORD is inherited by pg_dump. Avoid putting the database password
-    # in the process command line or in shell history.
-    $env:PGPASSWORD = $dbPassword
+    # The Supabase CLI reads this environment variable for hosted database
+    # authentication. Avoid putting the password in process arguments/history.
+    $env:SUPABASE_DB_PASSWORD = $dbPassword
 
-    # Both database dumps and Storage copy use the same locally verified link.
+    # Pin every remote operation to the requested project ref. This avoids an
+    # unrelated SUPABASE_PROJECT_ID or changed link selecting another project.
     Invoke-CheckedCommand -Command "npx" -Arguments @(
-        "supabase", "db", "dump", "--linked", "--schema", "public",
+        "supabase", "db", "dump", "--remote=$ProjectRef", "--schema", "public",
         "--file", $schemaFile
     )
     Invoke-CheckedCommand -Command "npx" -Arguments @(
-        "supabase", "db", "dump", "--linked", "--schema", "public",
+        "supabase", "db", "dump", "--remote=$ProjectRef", "--schema", "public",
         "--data-only", "--file", $dataFile
     )
     Invoke-CheckedCommand -Command "npx" -Arguments @(
         "supabase", "storage", "cp", "ss:///documents/", $storageDir,
-        "--recursive", "--experimental", "--linked"
+        "--recursive", "--experimental", "--remote=$ProjectRef"
     )
 
     Get-ChildItem -LiteralPath $repoRoot -Filter "supabase*.sql" -File |
@@ -149,7 +150,7 @@ catch {
     throw
 }
 finally {
-    $env:PGPASSWORD = $previousPgPassword
+    $env:SUPABASE_DB_PASSWORD = $previousSupabaseDbPassword
     $dbPassword = $null
     $credential = $null
 }
