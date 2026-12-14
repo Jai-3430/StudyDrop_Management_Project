@@ -6,6 +6,7 @@ param(
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $credentialPath = Join-Path $env:APPDATA "StudyDropBackup\db-password.xml"
+$projectRefFile = Join-Path $repoRoot "supabase\.temp\project-ref"
 $timestamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd-HHmmss")
 $backupDir = Join-Path $BackupRoot "StudyDrop-$timestamp"
 $storageDir = Join-Path $backupDir "storage"
@@ -29,7 +30,15 @@ if (-not (Get-Command npx -ErrorAction SilentlyContinue)) {
     throw "npx was not found. Install Node.js and npm first."
 }
 if (-not (Test-Path -LiteralPath (Join-Path $repoRoot "supabase\config.toml"))) {
-    throw "Supabase project is not initialized. Run 'npx supabase init' and then 'npx supabase link --project-ref $ProjectRef' from the repository root."
+    throw "Supabase project is not initialized. Run 'npx supabase init' from the repository root."
+}
+if (-not (Test-Path -LiteralPath $projectRefFile)) {
+    throw "This repository is not linked to a Supabase project. Run 'npx supabase link --project-ref $ProjectRef' from the repository root."
+}
+
+$linkedProjectRef = (Get-Content -LiteralPath $projectRefFile -Raw).Trim()
+if ($linkedProjectRef -ne $ProjectRef) {
+    throw "Safety stop: this repository is linked to '$linkedProjectRef', but the requested backup project is '$ProjectRef'. Re-link deliberately before retrying."
 }
 if (-not (Test-Path -LiteralPath $credentialPath)) {
     throw "Database password is not configured. Run scripts\save-db-password.ps1 first."
@@ -41,42 +50,51 @@ if ([string]::IsNullOrWhiteSpace($dbPassword)) {
     throw "The saved database password is empty. Re-run scripts\save-db-password.ps1."
 }
 
+$previousSupabaseDbPassword = $env:SUPABASE_DB_PASSWORD
 New-Item -ItemType Directory -Path $storageDir -Force | Out-Null
 New-Item -ItemType Directory -Path $migrationsDir -Force | Out-Null
 
 try {
-    Write-Host "Starting read-only StudyDrop backup for project $ProjectRef" -ForegroundColor Cyan
+    Write-Host "Starting read-only StudyDrop backup for verified project $ProjectRef" -ForegroundColor Cyan
 
     $schemaFile = Join-Path $backupDir "public-schema.sql"
     $dataFile = Join-Path $backupDir "public-data.sql"
 
-    # The schema dump and data dump are separate so restore can be reviewed
-    # before any SQL is applied. Supabase-managed auth/storage schemas are
-    # intentionally excluded by the Supabase CLI.
-    # Use --remote=<ref> so the exact project is selected, not a default project.
-    Invoke-CheckedCommand -Command "npx" -Arguments @(
-        "supabase", "db", "dump", "--remote=$ProjectRef", "--schema", "public",
-        "--file", $schemaFile, "--password", $dbPassword
-    )
-    Invoke-CheckedCommand -Command "npx" -Arguments @(
-        "supabase", "db", "dump", "--remote=$ProjectRef", "--schema", "public",
-        "--data-only", "--file", $dataFile, "--password", $dbPassword
-    )
+    # The Supabase CLI reads this environment variable for hosted database
+    # authentication. Avoid putting the password in process arguments/history.
+    $env:SUPABASE_DB_PASSWORD = $dbPassword
 
-    # Storage copy currently targets the linked project. The preflight check
-    # and setup instructions ensure this repository is linked to ProjectRef.
+    # Pin every remote operation to the requested project ref. This avoids an
+    # unrelated SUPABASE_PROJECT_ID or changed link selecting another project.
+    Invoke-CheckedCommand -Command "npx" -Arguments @(
+        "supabase", "db", "dump", "--remote=$ProjectRef", "--schema", "public",
+        "--file", $schemaFile
+    )
+    Invoke-CheckedCommand -Command "npx" -Arguments @(
+        "supabase", "db", "dump", "--remote=$ProjectRef", "--schema", "public",
+        "--data-only", "--file", $dataFile
+    )
     Invoke-CheckedCommand -Command "npx" -Arguments @(
         "supabase", "storage", "cp", "ss:///documents/", $storageDir,
-        "--recursive", "--experimental", "--linked"
+        "--recursive", "--experimental", "--remote=$ProjectRef"
     )
 
-    # Preserve the SQL setup/migration scripts needed to rebuild the app schema.
     Get-ChildItem -LiteralPath $repoRoot -Filter "supabase*.sql" -File |
         Copy-Item -Destination $migrationsDir -Force
 
+    $migrationFiles = @(Get-ChildItem -LiteralPath $migrationsDir -Filter "*.sql" -File)
+    if ($migrationFiles.Count -eq 0) {
+        throw "No Supabase SQL setup/migration files were found; refusing to label this as a complete backup."
+    }
+    foreach ($requiredFile in @($schemaFile, $dataFile)) {
+        if (-not (Test-Path -LiteralPath $requiredFile -PathType Leaf)) {
+            throw "Required database dump was not created: $requiredFile"
+        }
+    }
+
     $fileEntries = @(
         Get-ChildItem -LiteralPath $backupDir -File -Recurse |
-            Where-Object { $_.Name -ne "manifest.json" } |
+            Where-Object { $_.Name -ne "manifest.json" -and $_.Name -ne "FAILED.txt" } |
             ForEach-Object {
                 [PSCustomObject]@{
                     path = $_.FullName.Substring($backupDir.Length).TrimStart('\')
@@ -86,15 +104,21 @@ try {
             }
     )
 
+    if ($fileEntries.Count -lt 3) {
+        throw "Backup is incomplete: expected database dumps and migration SQL files."
+    }
+
     $manifest = [ordered]@{
         product = "StudyDrop"
         createdAtUtc = (Get-Date).ToUniversalTime().ToString("o")
         projectRef = $ProjectRef
+        linkedProjectRef = $linkedProjectRef
         backupType = "read-only-logical-export"
+        requiredFiles = @("public-schema.sql", "public-data.sql")
         included = @(
             "public PostgreSQL schema",
             "public PostgreSQL table data",
-            "documents Storage bucket object files",
+            "documents Storage bucket object files (empty bucket is valid)",
             "repository Supabase SQL setup/migration scripts"
         )
         notIncluded = @(
@@ -126,6 +150,7 @@ catch {
     throw
 }
 finally {
+    $env:SUPABASE_DB_PASSWORD = $previousSupabaseDbPassword
     $dbPassword = $null
     $credential = $null
 }
